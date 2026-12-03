@@ -102,7 +102,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     // MARK: - FrameSource Implementation
 
     func start() throws {
-        guard !isRunning else { return }
+        guard streamSession == nil else { return }
 
         // Re-check registration state directly from SDK
         let currentState = Wearables.shared.registrationState
@@ -128,8 +128,8 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         // Stream at 30fps, high resolution (720x1280)
         let config = StreamSessionConfig(
             videoCodec: .raw,
-            resolution: .high,
-            frameRate: 30
+            resolution: .medium,
+            frameRate: 15
         )
         let session = StreamSession(streamSessionConfig: config, deviceSelector: selector)
         self.streamSession = session
@@ -234,16 +234,14 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                 }
             } catch {
                 print("[RayBan] Permission error: \(error)")
-                // Try starting anyway — Developer Mode may bypass permissions
-                print("[RayBan] Attempting session start despite permission error...")
-                await session.start()
-                print("[RayBan] Fallback session start() returned, state: \(session.state)")
+                self.connectionStatus = .error("Camera permission unavailable. Grant camera access in Meta AI.")
             }
         }
     }
 
     func stop() {
-        Task { await streamSession?.stop() }
+        let previousSession = streamSession
+        Task { await previousSession?.stop() }
         stateToken = nil
         frameToken = nil
         errorToken = nil
@@ -260,6 +258,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     }
 
     func consumeFrame() -> Data? {
+        guard isRunning, Date().timeIntervalSince(lastCaptureTime) <= max(3.0, frameInterval * 3) else { return nil }
         return latestFrame
     }
 

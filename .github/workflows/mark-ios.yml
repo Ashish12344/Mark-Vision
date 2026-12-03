@@ -1,0 +1,29 @@
+name: Build Mark Vision iOS test IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Xcode
+        run: xcodebuild -version
+      - name: Build unsigned physical iPhone app
+        run: |
+          set -euo pipefail
+          xcodebuild -project ClaudeVision/ios/ClaudeVision.xcodeproj -scheme ClaudeVision -configuration Release -destination "generic/platform=iOS" -arch arm64 -derivedDataPath "$PWD/ios-derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/ios-output" build
+      - name: Package for personal signing
+        run: |
+          set -euo pipefail
+          mkdir -p Payload
+          cp -R ios-output/ClaudeVision.app Payload/
+          /usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" Payload/ClaudeVision.app/Info.plist
+          zip -qry Mark-Vision-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mark-Vision-unsigned-IPA
+          path: Mark-Vision-unsigned.ipa
+          retention-days: 3

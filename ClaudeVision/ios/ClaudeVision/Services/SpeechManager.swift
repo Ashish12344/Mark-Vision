@@ -282,11 +282,7 @@ class SpeechManager: NSObject, ObservableObject {
     func speak(_ text: String) {
         isSpeaking = true
 
-        if let client = elevenLabsClient {
-            speakWithElevenLabs(client, text: text)
-        } else {
-            speakWithApple(text)
-        }
+        speakWithApple(text)
     }
 
     func stopSpeaking() {

@@ -18,7 +18,7 @@ class SessionViewModel: ObservableObject {
     @Published var isConnected: Bool = false
     @Published var errorMessage: String?
     @Published var isProcessing: Bool = false
-    @Published var connectionMode: ClaudeBridge.ConnectionMode = .channel
+    @Published var connectionMode: ClaudeBridge.ConnectionMode = .gateway
 
     @Published var config: ClaudeConfig {
         didSet {
@@ -189,19 +189,22 @@ class SessionViewModel: ObservableObject {
 
     func connect() async {
         errorMessage = nil
-
-        // Try channel mode first (WebSocket -> Claude Code session)
-        bridge.mode = .channel
-        bridge.connectWebSocket()
-
-        // Also check health endpoint for status
+        bridge.mode = .gateway
+        guard !config.channelToken.isEmpty else {
+            errorMessage = "Enter the Mark gateway token in Settings."
+            return
+        }
         do {
             let health = try await bridge.checkHealth()
-            if health.status == "ok" {
-                print("[Session] Channel server health OK")
-            }
+            guard health.status == "ok" else { throw ClaudeBridgeError.invalidResponse }
+            bridge.isConnected = true
+            state = .idle
+            try? AudioSessionManager.shared.configureForVoiceChat()
+            startActiveFrameSource()
         } catch {
-            print("[Session] Health check failed (channel may still connect via WS): \(error.localizedDescription)")
+            bridge.isConnected = false
+            state = .disconnected
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -327,7 +330,8 @@ class SessionViewModel: ObservableObject {
     }
 
     private func handleUserSpeech(_ text: String) async {
-        guard !isProcessing else { return }
+        guard isConnected, !isProcessing else { return }
+        if speechManager.isListening { speechManager.stopListening() }
         isProcessing = true
 
         transcript.append(TranscriptMessage(role: .user, text: text))
@@ -351,6 +355,13 @@ class SessionViewModel: ObservableObject {
             source = "rayban"
         }
 
+        if activeFrameSource == .rayBan && image == nil {
+            errorMessage = "No glasses camera frame yet. Check connection and camera permission."
+            state = .idle
+            isProcessing = false
+            return
+        }
+
         if bridge.mode == .channel {
             // Channel mode: send via WebSocket or HTTP upload
             if let imageData = image, imageData.count > 100_000 {
@@ -372,6 +383,7 @@ class SessionViewModel: ObservableObject {
             // Gateway mode: REST fallback
             do {
                 let response = try await bridge.chatREST(text: fullText, images: image.map { [$0] } ?? [])
+                guard isConnected else { isProcessing = false; return }
                 transcript.append(TranscriptMessage(
                     role: .assistant,
                     text: response.text,

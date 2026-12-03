@@ -8,7 +8,7 @@ import AVFoundation
 /// Channel mode is the default and preferred mode.
 class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     @Published var isConnected: Bool = false
-    @Published var mode: ConnectionMode = .channel
+    @Published var mode: ConnectionMode = .gateway
 
     enum ConnectionMode: String {
         case channel  // WebSocket → Claude Code session
@@ -215,6 +215,7 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         var urlRequest = URLRequest(url: config.chatURL)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("Bearer \(config.channelToken)", forHTTPHeaderField: "Authorization")
         urlRequest.timeoutInterval = 60
         urlRequest.httpBody = try JSONEncoder().encode(request)
 
@@ -231,7 +232,13 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
 
     func checkHealth() async throws -> HealthResponse {
         let url = config.healthURL
-        let (data, _) = try await URLSession.shared.data(from: url)
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue("Bearer \(config.channelToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw ClaudeBridgeError.serverError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0, message: "Check host and gateway token")
+        }
         return try JSONDecoder().decode(HealthResponse.self, from: data)
     }
 

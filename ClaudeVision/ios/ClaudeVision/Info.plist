@@ -7,7 +7,7 @@
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundleDisplayName</key>
-	<string>VisionClaude</string>
+	<string>Mark Vision</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>CFBundleShortVersionString</key>
@@ -21,19 +21,19 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>NSCameraUsageDescription</key>
-	<string>VisionClaude needs camera access to capture frames for Claude's visual analysis.</string>
+	<string>Mark Vision needs camera access to capture frames for OpenAI's visual analysis.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>VisionClaude needs microphone access for voice conversations with Claude.</string>
+	<string>Mark Vision needs microphone access for voice conversations with Mark.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>VisionClaude uses speech recognition to transcribe your voice for Claude.</string>
+	<string>Mark Vision uses speech recognition to transcribe your voice for Mark.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>VisionClaude connects to the Claude Gateway server on your local network.</string>
+	<string>Mark Vision connects to the Mark Gateway server on your local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>VisionClaude uses Bluetooth to connect to Meta Ray-Ban Smart Glasses.</string>
+	<string>Mark Vision uses Bluetooth to connect to Meta Ray-Ban Smart Glasses.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -43,7 +43,7 @@
 			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>claudevision</string>
+				<string>markvision</string>
 			</array>
 		</dict>
 	</array>
@@ -60,6 +60,7 @@
 		<string>audio</string>
 		<string>bluetooth-peripheral</string>
 		<string>external-accessory</string>
+		<string>bluetooth-central</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
@@ -68,7 +69,7 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>VisionClaude uses Bluetooth to receive audio from Meta Ray-Ban Smart Glasses.</string>
+	<string>Mark Vision uses Bluetooth to receive audio from Meta Ray-Ban Smart Glasses.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -77,11 +78,11 @@
 	<key>MWDAT</key>
 	<dict>
 		<key>AppLinkURLScheme</key>
-		<string>claudevision://</string>
+		<string>markvision://</string>
 		<key>MetaAppID</key>
-		<string>925481547016740</string>
+		<string>0</string>
 		<key>ClientToken</key>
-		<string>AR|925481547016740|1308aa9551a5f26ffb9763a60110d88a</string>
+		<string></string>
 		<key>TeamID</key>
 		<string>$(DEVELOPMENT_TEAM)</string>
 		<key>Analytics</key>

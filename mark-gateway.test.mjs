@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createGateway } from './mark-gateway.mjs';
+test('authenticated health, vision request, no retained image, bad inputs, upstream error',async t=>{
+ const token='mock-only-token-not-for-real-use-1234';
+ const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+ const captured=[];
+ const app=createGateway({apiKey:'mock-key',token,fetchImpl:async (url,opts)=>{
+   const b=JSON.parse(opts.body); captured.push(b);
+   if(b.input.at(-1).content[0].text==='fail')return new Response('',{status:429});
+   return Response.json({output:[{type:'message',content:[{type:'output_text',text:'A test response.'}]}],usage:{total_tokens:12}});
+ }});
+ await new Promise(r=>app.listen(0,'127.0.0.1',r));
+ t.after(()=>{app.closeAllConnections();app.close()});
+ const base='http://127.0.0.1:'+app.address().port;
+ assert.equal((await fetch(base+'/health')).status,401);
+ assert.equal((await fetch(base+'/health',{headers})).status,200);
+ const post=body=>fetch(base+'/chat',{method:'POST',headers,body:JSON.stringify(body)});
+ assert.equal((await post({text:'',images:[]})).status,400);
+ assert.equal((await post({text:'test',images:['not-jpeg']})).status,400);
+ const result=await post({text:'What is this?',images:[Buffer.from([255,216,255,217]).toString('base64')]});
+ assert.equal(result.status,200);
+ const first=await result.json();
+ assert.equal(first.text,'A test response.');
+ assert.equal(captured[0].input.at(-1).content[1].type,'input_image');
+ assert.equal(captured[0].store,false);
+ assert.equal((await post({text:'Follow up',conversation_id:first.conversation_id})).status,200);
+ assert.equal(captured[1].input[0].content,'What is this?');
+ assert.ok(!JSON.stringify(captured[1]).includes('data:image/jpeg'));
+ assert.equal((await post({text:'fail'})).status,502);
+});
