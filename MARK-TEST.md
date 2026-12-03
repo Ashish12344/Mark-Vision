@@ -5,7 +5,7 @@ Based on VisionClaude (original license retained). Separate from BookedOnMute an
 Gateway behavior has been tested with a mocked upstream. No physical iOS build, Apple signing, live API response, or glasses hardware test has been verified.
 
 ## Build
-Use the manually dispatched workflow at .github/workflows/mark-ios.yml with an authorized private GitHub repository and available Actions quota. It uses a macOS runner and produces an unsigned device IPA. Review Actions billing before dispatching. Never upload API keys or local gateway credentials. The source pins the original 0.5.0 Meta SDK and uses a separate app identity and Meta Developer Mode rather than the original developer's credentials. Compatibility remains unverified. On a Mac, the project may also be opened in Xcode.
+Use the manually dispatched workflow at .github/workflows/mark-ios.yml with the authorized public GitHub repository and standard free macOS runner. It uses a macOS runner and produces an unsigned device IPA. The build also runs on changes to the iOS source or workflow on main. Never add secrets to the public source or logs. Never upload API keys or local gateway credentials. The source pins the original 0.5.0 Meta SDK and uses a separate app identity and Meta Developer Mode rather than the original developer's credentials. Compatibility remains unverified. On a Mac, the project may also be opened in Xcode.
 
 ## Run
 Run Start-Mark-Vision.ps1 locally and approve key-file use. The key is not part of the IPA. Use PC-only mode first. The gateway uses GPT-6.1 Terra through the Responses API, limits each output to 500 tokens and allows up to 60 requests per hour (not a dollar budget). Conversation context is limited to eight turns and 30 minutes; images are discarded after the turn.

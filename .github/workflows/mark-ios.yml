@@ -1,6 +1,11 @@
 name: Build Mark Vision iOS test IPA
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ClaudeVision/ios/**
+      - .github/workflows/mark-ios.yml
 permissions:
   contents: read
 jobs:
