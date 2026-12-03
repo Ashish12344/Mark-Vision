@@ -19,7 +19,7 @@ jobs:
       - name: Build unsigned physical iPhone app
         run: |
           set -euo pipefail
-          xcodebuild -project ClaudeVision/ios/ClaudeVision.xcodeproj -scheme ClaudeVision -configuration Release -destination "generic/platform=iOS" -arch arm64 -derivedDataPath "$PWD/ios-derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/ios-output" build
+          xcodebuild -project ClaudeVision/ios/ClaudeVision.xcodeproj -scheme ClaudeVision -configuration Release -destination "generic/platform=iOS" -derivedDataPath "$PWD/ios-derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/ios-output" build
       - name: Package for personal signing
         run: |
           set -euo pipefail
