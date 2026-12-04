@@ -134,6 +134,7 @@ class SpeechManager: NSObject, ObservableObject {
     private var recognitionTask: SFSpeechRecognitionTask?
     private var audioEngine: AVAudioEngine?
     private var tapInstalled = false
+    private var usingDATMic = false
     private var listeningID = UUID()
     private var activeUtterance: AVSpeechUtterance?
     private var playbackWatchdog: Task<Void, Never>?
@@ -279,7 +280,52 @@ class SpeechManager: NSObject, ObservableObject {
         throw lastError ?? NSError(domain: "MarkSpeech", code: 5)
     }
 
+    // Use synchronized PCM from DAT instead of starting Bluetooth HFP.
+    // Frames are only appended during an explicitly active listening turn.
+    func startDATListening() throws {
+        if isSpeaking { stopSpeaking() }
+        stopListening()
+        let id = UUID()
+        listeningID = id
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let recognizer = speechRecognizer, recognizer.isAvailable else {
+            throw NSError(domain: "MarkSpeech", code: 6, userInfo: [NSLocalizedDescriptionKey: "Speech recognition is unavailable or not authorized."])
+        }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.addsPunctuation = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        recognitionRequest = request
+        transcribedText = ""
+        usingDATMic = true
+        isListening = true
+        routeStatus = "Input: DAT camera-stream microphone"
+        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            Task { @MainActor [weak self] in
+                guard let self, self.listeningID == id, self.isListening else { return }
+                if let result {
+                    self.transcribedText = result.bestTranscription.formattedString
+                    self.resetSilenceTimer()
+                    if result.isFinal { self.handleFinalResult(); return }
+                }
+                if let error {
+                    if !self.transcribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.handleSpeechPause(); return
+                    }
+                    self.stopListening()
+                    self.onAudioError?("DAT speech: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func acceptDATFrame(_ buffer: AVAudioPCMBuffer) {
+        guard isListening, usingDATMic, buffer.frameLength > 0 else { return }
+        recognitionRequest?.append(buffer)
+    }
+
     private func tearDownRecognition() {
+        usingDATMic = false
         silenceTimer?.invalidate()
         silenceTimer = nil
         audioEngine?.stop()

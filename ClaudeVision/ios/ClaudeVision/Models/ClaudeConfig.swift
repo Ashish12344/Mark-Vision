@@ -8,6 +8,9 @@ struct ClaudeConfig: Codable {
     // Optional fields preserve decoding of existing saved gateway settings.
     var preferHighResolution: Bool? = nil
     var usePhoneMicrophone: Bool? = nil
+    // Explicit opt-ins for DAT 1.1.0 experimental capabilities.
+    var useDATMicrophone: Bool? = nil
+    var detailPhotoNextQuestion: Bool? = nil
     var speechPauseThreshold: TimeInterval = 1.5
     var elevenLabsAPIKey: String = ""
     var elevenLabsVoiceId: String = "21m00Tcm4TlvDq8ikWAM" // Rachel (default)

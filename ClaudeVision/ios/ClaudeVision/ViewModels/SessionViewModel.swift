@@ -30,7 +30,7 @@ class SessionViewModel: ObservableObject {
             speechManager.setVoice(config.elevenLabsVoiceId)
             speechManager.setPauseThreshold(config.speechPauseThreshold)
             cameraManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality)
-            rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true)
+            rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true, nativeAudio: (config.useDATMicrophone ?? false) && !(config.usePhoneMicrophone ?? false))
             config.save()
         }
     }
@@ -65,6 +65,9 @@ class SessionViewModel: ObservableObject {
         setupBridgeCallbacks()
         setupCodeDetection()
         rayBanManager.startMonitoringRegistration()
+        rayBanManager.onAudioFrame = { [weak self] buffer in
+            self?.speechManager.acceptDATFrame(buffer)
+        }
         speechManager.configureElevenLabs(
             apiKey: config.elevenLabsAPIKey,
             voiceId: config.elevenLabsVoiceId
@@ -236,7 +239,7 @@ class SessionViewModel: ObservableObject {
             voiceStartTask?.cancel()
             voiceStartTask = nil
             speechCompletion?.cancel()
-            rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true)
+            rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true, nativeAudio: (config.useDATMicrophone ?? false) && !(config.usePhoneMicrophone ?? false))
             if speechManager.isListening { speechManager.stopListening() }
             if speechManager.isSpeaking { speechManager.stopSpeaking() }
             AudioSessionManager.shared.deactivate()
@@ -271,7 +274,7 @@ class SessionViewModel: ObservableObject {
                 try cameraManager.start()
                 frameSourceStatus = .connected
             case .rayBan:
-                rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true)
+                rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true, nativeAudio: (config.useDATMicrophone ?? false) && !(config.usePhoneMicrophone ?? false))
                 try rayBanManager.start()
             }
             errorMessage = nil
@@ -321,7 +324,17 @@ class SessionViewModel: ObservableObject {
         voiceStartTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                try await self.speechManager.startListening(preferGlasses: preferGlasses)
+                if preferGlasses && (self.config.useDATMicrophone ?? false) {
+                    // No HFP session changes while DAT supplies microphone PCM.
+                    if self.rayBanManager.hasNativeAudio {
+                        try self.speechManager.startDATListening()
+                    } else {
+                        // Avoid requesting HFP when DAT audio is unavailable.
+                        try await self.speechManager.startListening(preferGlasses: false)
+                    }
+                } else {
+                    try await self.speechManager.startListening(preferGlasses: preferGlasses)
+                }
                 guard !Task.isCancelled else { return }
                 self.state = .listening
                 self.errorMessage = nil
@@ -405,6 +418,20 @@ class SessionViewModel: ObservableObject {
         case .rayBan:
             image = rayBanManager.consumeFrame()
             source = "rayban"
+            if config.detailPhotoNextQuestion == true {
+                config.detailPhotoNextQuestion = false
+                if let detailed = await rayBanManager.captureDetailPhoto() {
+                    image = detailed
+                } else {
+                    // Do not silently claim a fresh full-resolution image.
+                    errorMessage = "Detail photo failed. Using the earlier live frame if available."
+                }
+                guard isConnected, activeFrameSource == .rayBan else {
+                    isProcessing = false
+                    state = isConnected ? .idle : .disconnected
+                    return
+                }
+            }
         }
 
         if activeFrameSource == .rayBan && image == nil {

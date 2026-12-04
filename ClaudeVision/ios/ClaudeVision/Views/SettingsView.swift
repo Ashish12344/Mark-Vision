@@ -433,6 +433,15 @@ struct SettingsView: View {
                     set: { config.preferHighResolution = $0 }
                 ))
                 LabeledContent("Actual camera frame", value: rayBanManager.actualResolution)
+                LabeledContent("Meta DAT SDK", value: "1.1.0")
+                Toggle("Detail photo for next question (experimental)", isOn: Binding(
+                    get: { config.detailPhotoNextQuestion ?? false },
+                    set: { config.detailPhotoNextQuestion = $0 }
+                ))
+                Text(rayBanManager.detailPhotoStatus)
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Takes one full-resolution photo for the next question, then resumes preview. Transfer may take longer on Bluetooth. Only the selected image is sent to the gateway.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("Tap Retry Camera Stream to apply resolution changes. If high resolution fails, turn it off and retry.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -489,6 +498,14 @@ struct SettingsView: View {
                 get: { config.usePhoneMicrophone ?? false },
                 set: { config.usePhoneMicrophone = $0 }
             ))
+            Toggle("DAT glasses microphone (experimental)", isOn: Binding(
+                get: { config.useDATMicrophone ?? false },
+                set: { config.useDATMicrophone = $0; if $0 { config.usePhoneMicrophone = false } }
+            ))
+            Text(rayBanManager.nativeAudioStatus)
+                .font(.caption).foregroundStyle(.secondary)
+            Text("Enable only for your own voice test, then tap Retry Camera Stream. Meta may request microphone permission. Audio packets accompany video while enabled; only active listening turns are transcribed. Turn off and retry to stop DAT audio. If unavailable, the app uses the iPhone microphone.")
+                .font(.caption).foregroundStyle(.secondary)
             Text(speechManager.routeStatus)
                 .font(.caption).foregroundStyle(.secondary)
             Text("The app tries the glasses microphone first unless the phone option is selected. Media playback follows the iPhone audio output route.")
