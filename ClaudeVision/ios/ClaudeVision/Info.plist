@@ -82,7 +82,7 @@
 		<key>MetaAppID</key>
 		<string>0</string>
 		<key>ClientToken</key>
-		<string></string>
+		<string>developer-mode-placeholder</string>
 		<key>TeamID</key>
 		<string>$(DEVELOPMENT_TEAM)</string>
 		<key>Analytics</key>

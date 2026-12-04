@@ -5,7 +5,7 @@ struct SettingsView: View {
     @Binding var activeFrameSource: FrameSourceType
     let isConnected: Bool
     let frameSourceStatus: FrameSourceStatus
-    let rayBanManager: RayBanManager
+    @ObservedObject var rayBanManager: RayBanManager
     @ObservedObject var modeManager: ModeManager
     let onConnect: () -> Void
     let onConnectGlasses: () -> Void
@@ -415,6 +415,15 @@ struct SettingsView: View {
                             .font(.subheadline)
                             .foregroundStyle(.tertiary)
                     }
+                }
+            }
+
+            if rayBanManager.isRegistered && !rayBanManager.isRunning {
+                Button {
+                    onConnectGlasses()
+                } label: {
+                    Label("Retry Camera Stream", systemImage: "arrow.clockwise")
+                        .foregroundStyle(accentColor)
                 }
             }
 

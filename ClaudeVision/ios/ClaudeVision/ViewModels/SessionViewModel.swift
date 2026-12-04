@@ -199,7 +199,9 @@ class SessionViewModel: ObservableObject {
             guard health.status == "ok" else { throw ClaudeBridgeError.invalidResponse }
             bridge.isConnected = true
             state = .idle
-            try? AudioSessionManager.shared.configureForVoiceChat()
+            if activeFrameSource == .iPhone {
+                try? AudioSessionManager.shared.configureForVoiceChat()
+            }
             startActiveFrameSource()
         } catch {
             bridge.isConnected = false
@@ -219,31 +221,30 @@ class SessionViewModel: ObservableObject {
     }
 
     func connectGlasses() async {
-        await rayBanManager.register()
+        if activeFrameSource != .rayBan {
+            activeFrameSource = .rayBan
+            return
+        }
+        if rayBanManager.isRegistered {
+            if speechManager.isListening { speechManager.stopListening() }
+            if speechManager.isSpeaking { speechManager.stopSpeaking() }
+            AudioSessionManager.shared.deactivate()
+            if isConnected { state = .idle }
+            rayBanManager.retry()
+        } else {
+            await rayBanManager.register()
+        }
     }
 
     // MARK: - Frame Source
 
     private func switchFrameSource() {
+        if speechManager.isListening { speechManager.stopListening() }
+        if speechManager.isSpeaking { speechManager.stopSpeaking() }
+        AudioSessionManager.shared.deactivate()
         cameraManager.stop()
         rayBanManager.stop()
-
-        if activeFrameSource == .rayBan {
-            // Reconfigure audio session for Bluetooth, then route mic
-            try? AudioSessionManager.shared.configureForVoiceChat()
-            // Retry mic routing after DAT SDK has had time to set up streaming
-            // The SDK may reset the audio route when it starts
-            for delay in [0.5, 1.5, 3.0] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    AudioSessionManager.shared.routeToBluetoothMicIfAvailable()
-                }
-            }
-            if isConnected && !speechManager.isListening {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                    self?.startListening()
-                }
-            }
-        }
+        if isConnected { state = .idle }
         startActiveFrameSource()
     }
 
@@ -288,6 +289,11 @@ class SessionViewModel: ObservableObject {
     }
 
     func startListening() {
+        guard activeFrameSource != .rayBan || rayBanManager.isRunning else {
+            errorMessage = "Start the glasses camera stream before enabling the microphone."
+            if isConnected { state = .idle }
+            return
+        }
         if speechManager.isSpeaking {
             speechManager.stopSpeaking()
         }
