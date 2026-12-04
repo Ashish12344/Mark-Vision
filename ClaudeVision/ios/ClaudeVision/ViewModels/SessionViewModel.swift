@@ -29,6 +29,8 @@ class SessionViewModel: ObservableObject {
             )
             speechManager.setVoice(config.elevenLabsVoiceId)
             speechManager.setPauseThreshold(config.speechPauseThreshold)
+            cameraManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality)
+            rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true)
             config.save()
         }
     }
@@ -52,6 +54,9 @@ class SessionViewModel: ObservableObject {
     let cameraManager = CameraManager()
     let rayBanManager = RayBanManager()
     private var cancellables = Set<AnyCancellable>()
+    private var voiceStartTask: Task<Void, Never>?
+    private var continuousVoice = false
+    private var speechCompletion: AnyCancellable?
 
     init(config: ClaudeConfig = ClaudeConfig.load()) {
         self.config = config
@@ -199,9 +204,6 @@ class SessionViewModel: ObservableObject {
             guard health.status == "ok" else { throw ClaudeBridgeError.invalidResponse }
             bridge.isConnected = true
             state = .idle
-            if activeFrameSource == .iPhone {
-                try? AudioSessionManager.shared.configureForVoiceChat()
-            }
             startActiveFrameSource()
         } catch {
             bridge.isConnected = false
@@ -211,6 +213,10 @@ class SessionViewModel: ObservableObject {
     }
 
     func disconnect() {
+        continuousVoice = false
+        voiceStartTask?.cancel()
+        voiceStartTask = nil
+        speechCompletion?.cancel()
         speechManager.stopListening()
         speechManager.stopSpeaking()
         cameraManager.stop()
@@ -226,6 +232,11 @@ class SessionViewModel: ObservableObject {
             return
         }
         if rayBanManager.isRegistered {
+            continuousVoice = false
+            voiceStartTask?.cancel()
+            voiceStartTask = nil
+            speechCompletion?.cancel()
+            rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true)
             if speechManager.isListening { speechManager.stopListening() }
             if speechManager.isSpeaking { speechManager.stopSpeaking() }
             AudioSessionManager.shared.deactivate()
@@ -239,6 +250,10 @@ class SessionViewModel: ObservableObject {
     // MARK: - Frame Source
 
     private func switchFrameSource() {
+        continuousVoice = false
+        voiceStartTask?.cancel()
+        voiceStartTask = nil
+        speechCompletion?.cancel()
         if speechManager.isListening { speechManager.stopListening() }
         if speechManager.isSpeaking { speechManager.stopSpeaking() }
         AudioSessionManager.shared.deactivate()
@@ -256,7 +271,7 @@ class SessionViewModel: ObservableObject {
                 try cameraManager.start()
                 frameSourceStatus = .connected
             case .rayBan:
-                rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality)
+                rayBanManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality, highResolution: config.preferHighResolution ?? true)
                 try rayBanManager.start()
             }
             errorMessage = nil
@@ -269,40 +284,55 @@ class SessionViewModel: ObservableObject {
     // MARK: - Interrupt
 
     func interruptSpeaking() {
+        speechCompletion?.cancel()
         speechManager.stopSpeaking()
-        print("[Session] Speaking interrupted by user — resuming listening")
-        // Brief delay for audio session to settle after stopping playback
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.startListening()
-        }
+        state = .idle
+        if continuousVoice { startListening() }
     }
 
     // MARK: - Voice
 
     func toggleListening() {
-        if speechManager.isListening {
+        if speechManager.isListening || voiceStartTask != nil {
+            continuousVoice = false
+            voiceStartTask?.cancel()
+            voiceStartTask = nil
             speechManager.stopListening()
+            AudioSessionManager.shared.deactivate()
             state = .idle
         } else {
+            continuousVoice = true
             startListening()
         }
     }
 
     func startListening() {
+        guard isConnected, !isProcessing, voiceStartTask == nil else { return }
         guard activeFrameSource != .rayBan || rayBanManager.isRunning else {
             errorMessage = "Start the glasses camera stream before enabling the microphone."
-            if isConnected { state = .idle }
+            state = .idle
             return
         }
-        if speechManager.isSpeaking {
-            speechManager.stopSpeaking()
-        }
-        do {
-            try speechManager.startListening()
-            state = .listening
-            errorMessage = nil
-        } catch {
-            errorMessage = "Mic: \(error.localizedDescription)"
+        speechCompletion?.cancel()
+        if speechManager.isSpeaking { speechManager.stopSpeaking() }
+        let preferGlasses = activeFrameSource == .rayBan && !(config.usePhoneMicrophone ?? false)
+        state = .idle
+        errorMessage = nil
+        voiceStartTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.speechManager.startListening(preferGlasses: preferGlasses)
+                guard !Task.isCancelled else { return }
+                self.state = .listening
+                self.errorMessage = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                self.continuousVoice = false
+                self.state = .idle
+                self.errorMessage = "Mic: \(error.localizedDescription)"
+            }
+            self.voiceStartTask = nil
         }
     }
 
@@ -318,9 +348,21 @@ class SessionViewModel: ObservableObject {
         }
 
         speechManager.setPauseThreshold(config.speechPauseThreshold)
+        speechManager.onAudioError = { [weak self] message in
+            guard let self else { return }
+            self.continuousVoice = false
+            self.speechCompletion?.cancel()
+            self.errorMessage = message
+            self.state = self.isConnected ? .idle : .disconnected
+        }
 
         NotificationCenter.default.publisher(for: .audioInterruptionBegan)
+            .receive(on: RunLoop.main)
             .sink { [weak self] _ in
+                self?.continuousVoice = false
+                self?.voiceStartTask?.cancel()
+                self?.voiceStartTask = nil
+                self?.speechCompletion?.cancel()
                 self?.speechManager.stopListening()
                 self?.speechManager.stopSpeaking()
                 self?.state = .idle
@@ -337,7 +379,11 @@ class SessionViewModel: ObservableObject {
 
     private func handleUserSpeech(_ text: String) async {
         guard isConnected, !isProcessing else { return }
-        if speechManager.isListening { speechManager.stopListening() }
+        voiceStartTask?.cancel()
+        voiceStartTask = nil
+        speechCompletion?.cancel()
+        speechManager.stopListening()
+        if speechManager.isSpeaking { speechManager.stopSpeaking() }
         isProcessing = true
 
         transcript.append(TranscriptMessage(role: .user, text: text))
@@ -397,7 +443,8 @@ class SessionViewModel: ObservableObject {
                 ))
                 state = .speaking
                 speechManager.speak(response.text)
-                observeSpeechCompletion()
+                if speechManager.isSpeaking { observeSpeechCompletion() }
+                else { state = .idle }
             } catch {
                 errorMessage = error.localizedDescription
                 state = .idle
@@ -407,16 +454,16 @@ class SessionViewModel: ObservableObject {
     }
 
     private func observeSpeechCompletion() {
-        speechManager.$isSpeaking
-            .dropFirst()
+        speechCompletion?.cancel()
+        speechCompletion = speechManager.$isSpeaking
             .filter { !$0 }
             .first()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self, self.isConnected, self.state == .speaking else { return }
-                self.startListening()
+                self.state = .idle
+                if self.continuousVoice { self.startListening() }
             }
-            .store(in: &cancellables)
     }
 
     func resetConversation() async {

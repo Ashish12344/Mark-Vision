@@ -124,6 +124,7 @@ struct ContentView: View {
                 isConnected: viewModel.isConnected,
                 frameSourceStatus: viewModel.frameSourceStatus,
                 rayBanManager: viewModel.rayBanManager,
+                speechManager: viewModel.speechManager,
                 modeManager: viewModel.modeManager,
                 onConnect: { Task { await viewModel.connect() } },
                 onConnectGlasses: { Task { await viewModel.connectGlasses() } }

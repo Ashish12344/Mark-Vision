@@ -6,6 +6,7 @@ struct SettingsView: View {
     let isConnected: Bool
     let frameSourceStatus: FrameSourceStatus
     @ObservedObject var rayBanManager: RayBanManager
+    @ObservedObject var speechManager: SpeechManager
     @ObservedObject var modeManager: ModeManager
     let onConnect: () -> Void
     let onConnectGlasses: () -> Void
@@ -39,8 +40,7 @@ struct SettingsView: View {
                 // -- Voice & Speech --
                 voiceSection
 
-                // -- ElevenLabs --
-                elevenLabsSection
+                // Apple speech is the only active provider in this test.
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Settings")
@@ -285,7 +285,7 @@ struct SettingsView: View {
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
         } footer: {
-            Text("Modes inject specialized context so Claude responds as a domain expert. Toggle built-in modes to show or hide them from the quick selector.")
+            Text("Modes inject specialized context so Mark responds as a domain expert. Toggle built-in modes to show or hide them from the quick selector.")
         }
     }
 
@@ -418,13 +418,23 @@ struct SettingsView: View {
                 }
             }
 
-            if rayBanManager.isRegistered && !rayBanManager.isRunning {
+            if rayBanManager.isRegistered {
                 Button {
                     onConnectGlasses()
                 } label: {
                     Label("Retry Camera Stream", systemImage: "arrow.clockwise")
                         .foregroundStyle(accentColor)
                 }
+            }
+
+            if activeFrameSource == .rayBan {
+                Toggle("High-resolution camera (15 FPS)", isOn: Binding(
+                    get: { config.preferHighResolution ?? true },
+                    set: { config.preferHighResolution = $0 }
+                ))
+                LabeledContent("Actual camera frame", value: rayBanManager.actualResolution)
+                Text("Tap Retry Camera Stream to apply resolution changes. If high resolution fails, turn it off and retry.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             // Setup instructions
@@ -475,11 +485,20 @@ struct SettingsView: View {
                     .tint(accentColor)
             }
 
+            Toggle("Use iPhone microphone", isOn: Binding(
+                get: { config.usePhoneMicrophone ?? false },
+                set: { config.usePhoneMicrophone = $0 }
+            ))
+            Text(speechManager.routeStatus)
+                .font(.caption).foregroundStyle(.secondary)
+            Text("The app tries the glasses microphone first unless the phone option is selected. Media playback follows the iPhone audio output route.")
+                .font(.caption).foregroundStyle(.secondary)
+
             HStack(spacing: 14) {
                 settingIcon("speaker.wave.3.fill", color: .green)
                 Text("TTS Provider")
                 Spacer()
-                Text(config.elevenLabsAPIKey.isEmpty ? "Apple (Basic)" : "ElevenLabs")
+                Text("Apple (Local)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
@@ -695,7 +714,7 @@ struct AddCustomModeView: View {
                 } header: {
                     Text("System Prompt")
                 } footer: {
-                    Text("Instructions for Claude when this mode is active. Be specific about the expertise and response style you want.")
+                    Text("Instructions for Mark when this mode is active. Be specific about the expertise and response style you want.")
                 }
 
                 // Quick Actions

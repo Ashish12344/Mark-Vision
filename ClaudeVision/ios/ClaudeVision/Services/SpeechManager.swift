@@ -132,7 +132,13 @@ class SpeechManager: NSObject, ObservableObject {
     private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine: AVAudioEngine?
+    private var tapInstalled = false
+    private var listeningID = UUID()
+    private var activeUtterance: AVSpeechUtterance?
+    private var playbackWatchdog: Task<Void, Never>?
+    @Published private(set) var routeStatus = "Audio idle"
+    var onAudioError: ((String) -> Void)?
 
     // TTS — ElevenLabs (direct REST, no package)
     private var elevenLabsClient: ElevenLabsTTSClient?
@@ -150,6 +156,7 @@ class SpeechManager: NSObject, ObservableObject {
     override init() {
         super.init()
         appleSynthesizer.delegate = self
+        appleSynthesizer.usesApplicationAudioSession = true
     }
 
     // MARK: - Configuration
@@ -185,75 +192,110 @@ class SpeechManager: NSObject, ObservableObject {
 
     // MARK: - STT (Apple Speech — on-device)
 
-    func startListening() throws {
-        // Stop any current speech first, then wait for audio session to settle
-        if isSpeaking {
-            stopSpeaking()
-            // Give audio session time to transition before reconfiguring
-            Thread.sleep(forTimeInterval: 0.15)
-        }
+    func startListening(preferGlasses: Bool = true) async throws {
+        if isSpeaking { stopSpeaking() }
         stopListening()
-
-        // Reconfigure audio session for recording
-        try? AudioSessionManager.shared.configureForVoiceChat()
-
-        // Reset audio engine to pick up current route (iPhone mic vs Bluetooth)
-        audioEngine.reset()
-
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.addsPunctuation = true
-
-        if speechRecognizer?.supportsOnDeviceRecognition == true {
-            request.requiresOnDeviceRecognition = true
+        let id = UUID()
+        listeningID = id
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            throw NSError(domain: "MarkSpeech", code: 1, userInfo: [NSLocalizedDescriptionKey: "Allow Speech Recognition in iPhone Settings."])
         }
-
-        recognitionRequest = request
-
-        let inputNode = audioEngine.inputNode
-        // Use the node's ACTUAL output format — this adapts to whatever
-        // audio route is active (iPhone mic = 48kHz, Bluetooth HFP = 16kHz)
-        let recordingFormat = inputNode.outputFormat(forBus: 0)
-
-        // Guard against zero-channel format (happens during route transitions)
-        guard recordingFormat.channelCount > 0, recordingFormat.sampleRate > 0 else {
-            throw NSError(domain: "SpeechManager", code: -1,
-                         userInfo: [NSLocalizedDescriptionKey: "Audio input not ready — try again"])
-        }
-
-        inputNode.installTap(onBus: 0, bufferSize: 4096, format: recordingFormat) { [weak self] buffer, _ in
-            self?.recognitionRequest?.append(buffer)
-        }
-
-        audioEngine.prepare()
-        try audioEngine.start()
-
-        recognitionTask = speechRecognizer?.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor in
-                guard let self else { return }
-                if let result {
-                    self.transcribedText = result.bestTranscription.formattedString
-                    self.resetSilenceTimer()
-                    if result.isFinal { self.handleFinalResult() }
-                }
-                if error != nil { self.stopListening() }
+        let permitted = await withCheckedContinuation { continuation in
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                continuation.resume(returning: granted)
             }
         }
+        guard permitted else {
+            throw NSError(domain: "MarkSpeech", code: 2, userInfo: [NSLocalizedDescriptionKey: "Allow Microphone access in iPhone Settings."])
+        }
+        guard let recognizer = speechRecognizer, recognizer.isAvailable else {
+            throw NSError(domain: "MarkSpeech", code: 3, userInfo: [NSLocalizedDescriptionKey: "Speech recognizer is unavailable."])
+        }
 
-        isListening = true
-        transcribedText = ""
+        var lastError: Error?
+        let attempts = preferGlasses ? [true, false] : [false]
+        for glassesMic in attempts {
+            try Task.checkCancellation()
+            guard listeningID == id else { throw CancellationError() }
+            tearDownRecognition()
+            do {
+                AudioSessionManager.shared.deactivate()
+                try AudioSessionManager.shared.configureForVoiceChat(preferGlasses: glassesMic)
+                // Bluetooth route and its sample rate can change after activation.
+                try await Task.sleep(nanoseconds: 650_000_000)
+                guard listeningID == id, !Task.isCancelled else { throw CancellationError() }
+
+                let engine = AVAudioEngine()
+                audioEngine = engine
+                let node = engine.inputNode
+                let format = node.outputFormat(forBus: 0)
+                guard format.channelCount > 0, format.sampleRate > 0 else {
+                    throw NSError(domain: "MarkSpeech", code: 4, userInfo: [NSLocalizedDescriptionKey: "Audio input route is not ready."])
+                }
+                let request = SFSpeechAudioBufferRecognitionRequest()
+                request.shouldReportPartialResults = true
+                request.addsPunctuation = true
+                if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+                recognitionRequest = request
+                // Let the input node supply its own format, rather than reusing an
+                // old Bluetooth/phone sample rate after the route changes.
+                node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+                    request.append(buffer)
+                }
+                tapInstalled = true
+                engine.prepare()
+                try engine.start()
+                transcribedText = ""
+                isListening = true
+                routeStatus = AudioSessionManager.shared.routeDescription
+                if preferGlasses && !glassesMic { routeStatus += " (phone mic fallback)" }
+                recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.listeningID == id, self.isListening else { return }
+                        if let result {
+                            self.transcribedText = result.bestTranscription.formattedString
+                            self.resetSilenceTimer()
+                            if result.isFinal { self.handleFinalResult(); return }
+                        }
+                        if let error {
+                            let partial = self.transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !partial.isEmpty { self.handleSpeechPause(); return }
+                            self.stopListening()
+                            self.onAudioError?("Speech recognition: \(error.localizedDescription)")
+                        }
+                    }
+                }
+                return
+            } catch is CancellationError {
+                if listeningID == id { tearDownRecognition() }
+                throw CancellationError()
+            } catch {
+                lastError = error
+                tearDownRecognition()
+                routeStatus = "Audio setup failed: \(error.localizedDescription)"
+            }
+        }
+        AudioSessionManager.shared.deactivate()
+        throw lastError ?? NSError(domain: "MarkSpeech", code: 5)
     }
 
-    func stopListening() {
+    private func tearDownRecognition() {
         silenceTimer?.invalidate()
         silenceTimer = nil
-        audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        audioEngine?.stop()
+        if tapInstalled { audioEngine?.inputNode.removeTap(onBus: 0) }
+        tapInstalled = false
+        audioEngine = nil
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
         isListening = false
+    }
+
+    func stopListening() {
+        listeningID = UUID()
+        tearDownRecognition()
     }
 
     private func resetSilenceTimer() {
@@ -280,12 +322,24 @@ class SpeechManager: NSObject, ObservableObject {
     // MARK: - TTS
 
     func speak(_ text: String) {
-        isSpeaking = true
-
-        speakWithApple(text)
+        stopListening()
+        stopSpeaking()
+        AudioSessionManager.shared.deactivate()
+        do {
+            try AudioSessionManager.shared.configureForPlayback()
+            routeStatus = AudioSessionManager.shared.routeDescription
+            isSpeaking = true
+            speakWithApple(text)
+        } catch {
+            isSpeaking = false
+            onAudioError?("Playback: \(error.localizedDescription)")
+        }
     }
 
     func stopSpeaking() {
+        playbackWatchdog?.cancel()
+        playbackWatchdog = nil
+        activeUtterance = nil
         AudioDataPlayer.shared.stop()
         appleSynthesizer.stopSpeaking(at: .immediate)
         isSpeaking = false
@@ -353,7 +407,17 @@ class SpeechManager: NSObject, ObservableObject {
             utterance.voice = premiumVoice
         }
 
+        utterance.volume = 1
+        activeUtterance = utterance
         appleSynthesizer.speak(utterance)
+        playbackWatchdog?.cancel()
+        playbackWatchdog = Task { @MainActor [weak self] in
+            let seconds = UInt64(max(20, min(120, text.count / 10 + 15)))
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            guard !Task.isCancelled, let self, self.activeUtterance === utterance else { return }
+            self.stopSpeaking()
+            self.onAudioError?("Playback timed out. Check the iPhone audio route and media volume.")
+        }
     }
 
     func setPauseThreshold(_ threshold: TimeInterval) {
@@ -366,12 +430,23 @@ class SpeechManager: NSObject, ObservableObject {
 extension SpeechManager: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
+            guard self.activeUtterance === utterance else { return }
+            self.activeUtterance = nil
+            self.playbackWatchdog?.cancel()
+            self.playbackWatchdog = nil
             self.isSpeaking = false
             self.onSpeechFinished?()
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.isSpeaking = false }
+        Task { @MainActor in
+            guard self.activeUtterance === utterance else { return }
+            self.activeUtterance = nil
+            self.playbackWatchdog?.cancel()
+            self.playbackWatchdog = nil
+            self.isSpeaking = false
+            self.onAudioError?("Playback was interrupted.")
+        }
     }
 }

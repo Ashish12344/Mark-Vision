@@ -14,6 +14,8 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published private(set) var isRunning: Bool = false
     @Published private(set) var connectionStatus: FrameSourceStatus = .disconnected
     @Published var frameCount: Int = 0
+    @Published private(set) var actualResolution = "No frame"
+    private var preferHighResolution = true
 
     let sourceType: FrameSourceType = .rayBan
 
@@ -46,9 +48,10 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     // MARK: - Configuration
 
-    func configure(frameInterval: TimeInterval = 1.0, jpegQuality: CGFloat = 0.5) {
+    func configure(frameInterval: TimeInterval = 1.0, jpegQuality: CGFloat = 0.9, highResolution: Bool = true) {
         self.frameInterval = frameInterval
         self.jpegQuality = jpegQuality
+        self.preferHighResolution = highResolution
     }
 
     // MARK: - Registration (MUST complete before streaming)
@@ -191,7 +194,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                     return
                 }
 
-                let config = StreamSessionConfig(videoCodec: .raw, resolution: .medium, frameRate: 15)
+                let config = StreamSessionConfig(videoCodec: .raw, resolution: self.preferHighResolution ? .high : .medium, frameRate: 15)
                 let session = StreamSession(streamSessionConfig: config, deviceSelector: selector)
                 self.streamSession = session
 
@@ -233,6 +236,10 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                         guard let image = frame.makeUIImage() else { return }
                         self.latestImage = image
                         self.frameCount += 1
+                        if let cg = image.cgImage {
+                            let size = "\(cg.width) × \(cg.height)"
+                            if self.actualResolution != size { self.actualResolution = size }
+                        }
                         let now = Date()
                         if now.timeIntervalSince(self.lastCaptureTime) >= self.frameInterval,
                            let jpeg = image.jpegData(compressionQuality: self.jpegQuality) {
@@ -294,6 +301,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         latestFrame = nil
         latestImage = nil
         lastCaptureTime = .distantPast
+        actualResolution = "No frame"
         stopTask = Task {
             await oldStop?.value
             await oldStart?.value
@@ -317,7 +325,8 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     func consumeFrame() -> Data? {
         guard isRunning, Date().timeIntervalSince(lastCaptureTime) <= max(3.0, frameInterval * 3) else { return nil }
-        return latestFrame
+        // Encode at the current slider setting, including changes made mid-stream.
+        return latestImage?.jpegData(compressionQuality: jpegQuality) ?? latestFrame
     }
 
     func cleanup() {
